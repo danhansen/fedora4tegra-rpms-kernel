@@ -1,0 +1,48 @@
+From bcf034ff4449a5190a74c882565299a8e1cc197e Mon Sep 17 00:00:00 2001
+From: Dan Hansen <1077068+danhansen@users.noreply.github.com>
+Date: Mon, 9 Nov 2026 07:52:40 -0500
+Subject: [PATCH] soc/tegra: fuse: Allow reading Tegra194 TPC and DLA disable
+ fuses
+
+The Tegra194 nvmem keepouts zero-fill OPT_TPC_DISABLE at 0x20c and
+OPT_DLA_DISABLE at 0x3f0. NVIDIA nvpmodel reads both through libnvsocsys.
+A zero-filled TPC fuse prevents its template-mask translation: on the NX
+tested here, template mask 1 is compared with active physical mask 4 and
+the original program requests a reboot after golden-context creation.
+
+Make only these two aligned words readable. Preserve every other keepout
+byte and the read-only, root-only nvmem policy. This follows the existing
+Tegra234 keepout refinement instead of adding a parallel fuse ABI or
+modifying proprietary binaries.
+
+Downstream register definitions and existing readers are in NVIDIA's
+R35 sources, mirrored by OE4T linux-tegra-5.10 at commit
+db857ecdbe10de229a3cf125831afd6226417eac: include/soc/tegra/fuse.h and
+drivers/soc/tegra/fuse/fuse-tegra.c. These offsets are nvmem-relative;
+both providers add FUSE_BEGIN (0x100) in the same way.
+
+Candidate only: static range checks do not prove hardware accessibility.
+Boot/readback qualification is required before changing the image pin.
+
+Signed-off-by: Dan Hansen <1077068+danhansen@users.noreply.github.com>
+
+diff --git a/drivers/soc/tegra/fuse/fuse-tegra30.c b/drivers/soc/tegra/fuse/fuse-tegra30.c
+index 2fad8b13a3b9615b46187ecfc6f975dd8e0f6e80..4e15fe75c2e14dd3444fddbd1496fd7aee37e30f 100644
+--- a/drivers/soc/tegra/fuse/fuse-tegra30.c
++++ b/drivers/soc/tegra/fuse/fuse-tegra30.c
+@@ -688,9 +688,13 @@ static const struct nvmem_keepout tegra194_fuse_keepouts[] = {
+ 	{ .start = 0x01c, .end = 0x0b8 },
+ 	{ .start = 0x12c, .end = 0x198 },
+ 	{ .start = 0x1a0, .end = 0x1bc },
+-	{ .start = 0x1d8, .end = 0x250 },
++	/* OPT_TPC_DISABLE at 0x20c is read by nvpmodel. */
++	{ .start = 0x1d8, .end = 0x20c },
++	{ .start = 0x210, .end = 0x250 },
+ 	{ .start = 0x270, .end = 0x290 },
+-	{ .start = 0x310, .end = 0x45c }
++	/* OPT_DLA_DISABLE at 0x3f0 is read by nvpmodel. */
++	{ .start = 0x310, .end = 0x3f0 },
++	{ .start = 0x3f4, .end = 0x45c }
+ };
+ 
+ static const struct tegra_fuse_info tegra194_fuse_info = {

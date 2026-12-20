@@ -1,0 +1,45 @@
+# Xavier headless compute configuration, on Fedora's 4 KiB aarch64 baseline.
+# Release naming is owned by Fedora's kernel spec, not CONFIG_LOCALVERSION.
+CONFIG_LOCALVERSION=""
+# Xavier Carmel VA39 candidate: three levels with 4 KiB pages.
+# CONFIG_ARM64_VA_BITS_48 is not set
+CONFIG_ARM64_VA_BITS_39=y
+# CONFIG_LOCALVERSION_AUTO is not set
+CONFIG_CMA_SIZE_MBYTES=256
+CONFIG_DEVFREQ_GOV_USERSPACE=y
+# CONFIG_DRM_AMDGPU is not set
+# CONFIG_DRM_RADEON is not set
+# CONFIG_DRM_NOUVEAU is not set
+# CONFIG_DRM_XE is not set
+# CONFIG_DRM_I915 is not set
+# Incompatible native host1x display/capture consumers are not shipped.
+# The separately packaged headless OOT DRM provider uses obj-m directly.
+# CONFIG_DRM_TEGRA is not set
+# CONFIG_VIDEO_TEGRA is not set
+# CONFIG_RUST is not set
+# QR rendering requires Rust. Use the built-in fallback directly.
+CONFIG_DRM_PANIC_SCREEN="user"
+# Retain Fedora DWARF and BTF defaults for systemd's BPF LSM programs.
+# CONFIG_MODULE_SIG_ALL is not set
+CONFIG_MODULE_SIG_KEY_TYPE_RSA=y
+# CONFIG_MODULE_SIG_KEY_TYPE_MLDSA_87 is not set
+CONFIG_TEGRA_BWMGR=y
+CONFIG_TEGRA_ISOMGR=y
+CONFIG_TEGRA194_LA_PTSA=y
+# Both boards alias the MAX77620 PMIC to rtc0. Reach it via BPMP before
+# initramfs systemd timestamps the journal using its fallback epoch.
+CONFIG_I2C_TEGRA_BPMP=y
+CONFIG_RTC_DRV_MAX77686=y
+CONFIG_PM=y
+CONFIG_HOTPLUG_CPU=y
+CONFIG_THERMAL=y
+CONFIG_THERMAL_OF=y
+CONFIG_CPU_THERMAL=y
+CONFIG_CPU_FREQ_THERMAL=y
+CONFIG_DEVFREQ_THERMAL=y
+CONFIG_THERMAL_GOV_USER_SPACE=y
+CONFIG_THERMAL_DEFAULT_GOV_STEP_WISE=y
+CONFIG_TEGRA_BPMP_THERMAL=m
+CONFIG_SENSORS_INA3221=m
+CONFIG_PWM_TEGRA=m
+CONFIG_SENSORS_PWM_FAN=m

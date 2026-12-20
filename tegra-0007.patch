@@ -1,0 +1,79 @@
+From a9005793ab87141df5fca72bd6f5b3224e0d3fb5 Mon Sep 17 00:00:00 2001
+From: Xavier audit proposal <review@xavier.invalid>
+Date: Tue, 15 Dec 2026 10:37:33 -0500
+Subject: [PATCH] memory: tegra: handle signed rounding errors and restore the
+ EMC cap
+
+Rounding is evaluated without the previous maximum. On a rounding
+or cap error, try to restore the last maximum for the private BWMGR
+clock handle. Keep the original errno and pending state even if the
+restoration also fails. A successful new cap is retained on a later
+rate error.
+
+diff --git a/drivers/memory/tegra/bwmgr/emc_bwmgr.c b/drivers/memory/tegra/bwmgr/emc_bwmgr.c
+index ce422fa52614e9799662f9a2c94d1ed750370518..041ddaf5ae34ba16974663c71ab216d373bf3a91 100644
+--- a/drivers/memory/tegra/bwmgr/emc_bwmgr.c
++++ b/drivers/memory/tegra/bwmgr/emc_bwmgr.c
+@@ -74,6 +74,7 @@ static struct {
+ 	struct mutex lock;
+ 	unsigned long emc_min_rate;
+ 	unsigned long emc_max_rate;
++	unsigned long applied_cap;
+ 	struct clk *emc_clk;
+ 	struct task_struct *task;
+ 	bool status;
+@@ -244,7 +245,7 @@ static int bwmgr_update_clk(void)
+ 	unsigned long iso_bw_other_clients = 0; //Other ISO clients
+ 	unsigned long non_iso_cap = bwmgr.emc_max_rate;
+ 	unsigned long iso_cap = bwmgr.emc_max_rate;
+-	unsigned long clk_cap = bwmgr.emc_max_rate;
++	long clk_cap;
+ 	unsigned long floor = 0;
+ 	unsigned long iso_bw_min;
+ 	u64 iso_client_flags = 0;
+@@ -304,12 +305,16 @@ static int bwmgr_update_clk(void)
+ 	}
+ 
+ 	clk_cap = clk_round_rate(bwmgr.emc_clk, min(iso_cap, non_iso_cap));
+-	ret = clk_set_max_rate(bwmgr.emc_clk, clk_cap);
+-	if (ret) {
+-		pr_err("bwmgr: clk_set_max_rate failed for freq %lu Hz with errno %d\n",
+-		       clk_cap, ret);
+-		return ret;
++	if (clk_cap < 0) {
++		ret = clk_cap;
++		goto restore_cap;
+ 	}
++	ret = clk_set_max_rate(bwmgr.emc_clk, clk_cap);
++	if (ret)
++		goto restore_cap;
++
++	/* Keep a successfully applied cap even if the rate request fails. */
++	bwmgr.applied_cap = clk_cap;
+ 
+ 	debug_info.bw = bw;
+ 	debug_info.iso_bw = iso_bw;
+@@ -338,6 +343,14 @@ static int bwmgr_update_clk(void)
+ 
+ 	bwmgr.update_pending = false;
+ 	return 0;
++
++restore_cap:
++	/* Rounding required temporarily lifting this consumer's old cap. */
++	pr_err_ratelimited("bwmgr: could not update EMC cap: %d\n", ret);
++	if (clk_set_max_rate(bwmgr.emc_clk, bwmgr.applied_cap))
++		pr_err_ratelimited("bwmgr: could not restore EMC cap %lu Hz\n",
++				   bwmgr.applied_cap);
++	return ret;
+ }
+ 
+ int tegra194_bwmgr_icc_set(struct icc_node *src, struct icc_node *dst)
+@@ -937,6 +950,8 @@ int tegra194_bwmgr_init(struct device *dev, struct clk *clk,
+ 		goto destroy_lock;
+ 
+ 	bwmgr.emc_clk = clk;
++	/* tegra194_emc_init_bwmgr() supplies a dedicated, fresh handle. */
++	bwmgr.applied_cap = ULONG_MAX;
+ 	bwmgr.update_pending = false;
+ 	bwmgr.emc_min_rate = min_rate;
+ 	bwmgr.emc_max_rate = max_rate;

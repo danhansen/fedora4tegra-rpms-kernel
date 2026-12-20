@@ -1,0 +1,347 @@
+From ec94addcb52a44d29d5cb636a95755af527c0a42 Mon Sep 17 00:00:00 2001
+From: Dan Hansen <1077068+danhansen@users.noreply.github.com>
+Date: Sun, 8 Nov 2026 15:14:45 +0000
+Subject: [PATCH] Describe the Xavier management additions using upstream-style
+ schemas.
+
+Existing Fedora PoC integration; R35.7/upstream source audit
+
+Xavier-Recipe: {"files":["Documentation/devicetree/bindings/arm/nvidia,tegra194-ccplex.yaml","Documentation/devicetree/bindings/gpu/nvidia,gk20a.yaml","Documentation/devicetree/bindings/hwmon/nvidia,tegra194-tachometer.yaml","Documentation/devicetree/bindings/memory-controllers/nvidia,nvpmodel.yaml","Documentation/devicetree/bindings/memory-controllers/nvidia,tegra186-mc.yaml","Documentation/devicetree/bindings/thermal/thermal-zones.yaml","Documentation/devicetree/bindings/thermal/userspace-therm-alert.yaml"],"layer":"xavier-functionality","migration_component":"kernel","migration_queue_order":3,"origin":"Existing Fedora PoC integration; R35.7/upstream source audit","path":"composition/kernel/0004-xavier-platform-bindings.patch","reason":"Describe the Xavier management additions using upstream-style schemas.","sha256":"cba6873887eb0a6a797604ee13a5d234c9b2eda83ef178eaea1794c1241bd242","tests":["tests/test-platform-ports.py"]}
+
+diff --git a/Documentation/devicetree/bindings/arm/nvidia,tegra194-ccplex.yaml b/Documentation/devicetree/bindings/arm/nvidia,tegra194-ccplex.yaml
+index 84dc6b7512af3a60ee162d38ace622bdb93a55b3..88f70bc62a0a43c682f8e2426146684f82ba445b 100644
+--- a/Documentation/devicetree/bindings/arm/nvidia,tegra194-ccplex.yaml
++++ b/Documentation/devicetree/bindings/arm/nvidia,tegra194-ccplex.yaml
+@@ -30,6 +30,35 @@ properties:
+       Specifies the bpmp node that needs to be queried to get
+       operating point data for all CPUs.
+ 
++  nvidia,emc:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: EMC supplier implementing the Tegra194 bandwidth manager.
++
++  nvidia,cpu-emc-map:
++    $ref: /schemas/types.yaml#/definitions/uint32-matrix
++    description: |
++      CPU frequency thresholds and corresponding EMC frequency floors, both
++      in kHz. Select the floor at the highest threshold not exceeding the
++      requested CPU frequency. Entries may be in any order; thresholds must
++      be unique and nonzero. A zero floor means no update, not a cleared vote.
++    minItems: 1
++    items:
++      items:
++        - minimum: 1
++          description: CPU frequency threshold in kHz
++        - description: EMC frequency floor in kHz
++
++  nvidia,single-cpufreq-policy:
++    type: boolean
++    description: |
++      Use one policy covering all possible CPUs, as in the downstream Xavier
++      configuration, instead of independent cluster policies. The policy
++      uses its representative CPU cluster's BPMP frequency table.
++
++dependentRequired:
++  nvidia,cpu-emc-map: ['nvidia,emc']
++  nvidia,emc: ['nvidia,cpu-emc-map']
++
+ additionalProperties: true
+ 
+ examples:
+diff --git a/Documentation/devicetree/bindings/gpu/nvidia,gk20a.yaml b/Documentation/devicetree/bindings/gpu/nvidia,gk20a.yaml
+index 4d856a8b674c5ee1dbac79c7a2cdf600b4647065..15c1cfec6eaf7ab6464d9808ffe8809377e54b85 100644
+--- a/Documentation/devicetree/bindings/gpu/nvidia,gk20a.yaml
++++ b/Documentation/devicetree/bindings/gpu/nvidia,gk20a.yaml
+@@ -75,6 +75,9 @@ properties:
+ 
+   dma-coherent: true
+ 
++  '#cooling-cells':
++    const: 2
++
+ required:
+   - compatible
+   - reg
+diff --git a/Documentation/devicetree/bindings/hwmon/nvidia,tegra194-tachometer.yaml b/Documentation/devicetree/bindings/hwmon/nvidia,tegra194-tachometer.yaml
+new file mode 100644
+index 0000000000000000000000000000000000000000..d90f116d93b074b3de087ed7c6981b49adda3e85
+--- /dev/null
++++ b/Documentation/devicetree/bindings/hwmon/nvidia,tegra194-tachometer.yaml
+@@ -0,0 +1,70 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/hwmon/nvidia,tegra194-tachometer.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: NVIDIA Tegra194 fan tachometer
++
++maintainers:
++  - Jon Hunter <jonathanh@nvidia.com>
++
++description: |
++  Dedicated RPM capture block, independent of the fan's PWM output. It uses
++  a 38.4 MHz oscillator divided by 38. No PWM output channels are provided.
++
++properties:
++  compatible:
++    const: nvidia,tegra194-tachometer
++
++  reg:
++    maxItems: 1
++
++  clocks:
++    maxItems: 1
++
++  clock-names:
++    const: tach
++
++  resets:
++    maxItems: 1
++
++  reset-names:
++    const: tach
++
++  pulses-per-revolution:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    minimum: 1
++    maximum: 8
++    default: 2
++
++  nvidia,capture-window-length:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: Number of pulses captured; must be at least pulses-per-revolution.
++    enum: [1, 2, 4, 8]
++    default: 2
++
++required:
++  - compatible
++  - reg
++  - clocks
++  - clock-names
++  - resets
++  - reset-names
++
++additionalProperties: false
++
++examples:
++  - |
++    #include <dt-bindings/clock/tegra194-clock.h>
++    #include <dt-bindings/reset/tegra194-reset.h>
++    tachometer@39c0000 {
++        compatible = "nvidia,tegra194-tachometer";
++        reg = <0x039c0000 0x10>;
++        clocks = <&bpmp TEGRA194_CLK_TACH>;
++        clock-names = "tach";
++        resets = <&bpmp TEGRA194_RESET_TACH>;
++        reset-names = "tach";
++        pulses-per-revolution = <2>;
++        nvidia,capture-window-length = <2>;
++    };
+diff --git a/Documentation/devicetree/bindings/memory-controllers/nvidia,nvpmodel.yaml b/Documentation/devicetree/bindings/memory-controllers/nvidia,nvpmodel.yaml
+new file mode 100644
+index 0000000000000000000000000000000000000000..62f9a45bb6d8f8ff2788257d84a7e62432a66994
+--- /dev/null
++++ b/Documentation/devicetree/bindings/memory-controllers/nvidia,nvpmodel.yaml
+@@ -0,0 +1,93 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/memory-controllers/nvidia,nvpmodel.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: NVIDIA Tegra194 nvpmodel clock and EMC ISO caps
++
++maintainers:
++  - Jon Hunter <jonathanh@nvidia.com>
++
++description: |
++  Legacy Xavier power-mode interface. Provides an EMC ISO cap through the
++  bandwidth manager and optional clock maximums through independent clock
++  consumers. It does not choose power modes or implement their complete
++  CPU/GPU/accelerator configuration. The EMC supplier reference orders this
++  consumer against the probe-driven Tegra194 bandwidth provider.
++
++properties:
++  compatible:
++    const: nvidia,nvpmodel
++
++  nvidia,emc:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: Tegra194 EMC supplying BWMGR ISO-cap arbitration.
++
++  clocks:
++    minItems: 1
++    maxItems: 26
++
++  clock-names:
++    minItems: 1
++    maxItems: 26
++    items:
++      enum:
++        - emc
++        - nafll_dla
++        - nafll_dla_falcon
++        - nafll_pva_vps
++        - nafll_pva_core
++        - nafll_cvnas
++        - dla0_core
++        - dla0_falcon
++        - dla1_core
++        - dla1_falcon
++        - pva0_vps0
++        - pva0_vps1
++        - pva1_vps0
++        - pva1_vps1
++        - pva0_axi
++        - pva1_axi
++        - cvnas
++        - nvdec
++        - nvdec1
++        - nvenc
++        - nvenc1
++        - nvjpg
++        - se1
++        - se2
++        - se3
++        - se4
++
++  nvidia,rate-at-cap-clock-names:
++    $ref: /schemas/types.yaml#/definitions/string-array
++    description: |
++      Clock without dynamic frequency scaling whose current rate must be
++      set to its rounded cap after applying the maximum constraint. CVNAS
++      (not NAFLL_CVNAS) requires this sourced behavior. Other clocks retain
++      their native consumer rate requests under the CCF ceiling. The four
++      SE entries use separate consumer constraints on the same physical clock.
++    items:
++      - const: cvnas
++
++dependentRequired:
++  clocks: [clock-names]
++  clock-names: [clocks]
++  nvidia,rate-at-cap-clock-names: [clocks, clock-names]
++
++required:
++  - compatible
++  - nvidia,emc
++
++additionalProperties: false
++
++examples:
++  - |
++    #include <dt-bindings/clock/tegra194-clock.h>
++    nvpmodel {
++        compatible = "nvidia,nvpmodel";
++        nvidia,emc = <&emc>;
++        clocks = <&bpmp TEGRA194_CLK_EMC>;
++        clock-names = "emc";
++    };
+diff --git a/Documentation/devicetree/bindings/memory-controllers/nvidia,tegra186-mc.yaml b/Documentation/devicetree/bindings/memory-controllers/nvidia,tegra186-mc.yaml
+index 6c374e2b1543b4012a142e37c7e81e0888c2bc67..12f9c7b5f12bbf75107cfecab82df83d0023e96d 100644
+--- a/Documentation/devicetree/bindings/memory-controllers/nvidia,tegra186-mc.yaml
++++ b/Documentation/devicetree/bindings/memory-controllers/nvidia,tegra186-mc.yaml
+@@ -105,12 +105,26 @@ patternProperties:
+       "#interconnect-cells":
+         const: 0
+ 
++      "#cooling-cells":
++        const: 2
++        description:
++          Tegra194 DRAM refresh bandwidth-efficiency cooling policy.
++
+       nvidia,bpmp:
+         $ref: /schemas/types.yaml#/definitions/phandle
+         description:
+           phandle of the node representing the BPMP
+ 
+     allOf:
++      - if:
++          properties:
++            compatible:
++              const: nvidia,tegra194-emc
++        then: {}
++        else:
++          properties:
++            "#cooling-cells": false
++
+       - if:
+           properties:
+             compatible:
+diff --git a/Documentation/devicetree/bindings/thermal/thermal-zones.yaml b/Documentation/devicetree/bindings/thermal/thermal-zones.yaml
+index 999ad40a20d5cabb01c955e40a47ea5d9bd66775..83b07e31008ebe45e6b2775669659c441a7e3d3d 100644
+--- a/Documentation/devicetree/bindings/thermal/thermal-zones.yaml
++++ b/Documentation/devicetree/bindings/thermal/thermal-zones.yaml
+@@ -152,6 +152,14 @@ patternProperties:
+                 situation where the trip gets constantly triggered soon after
+                 cooling action is removed.
+ 
++            writable-hysteresis:
++              type: boolean
++              description:
++                Allow privileged software to adjust this trip's hysteresis at
++                runtime. The hysteresis property provides the initial value.
++                If absent, the hysteresis remains read-only. This does not
++                change the writability of the trip temperature.
++
+             type:
+               $ref: /schemas/types.yaml#/definitions/string
+               enum:
+@@ -282,6 +290,7 @@ examples:
+                             cpu0_alert0: trip-point0 {
+                                     temperature = <90000>;
+                                     hysteresis = <2000>;
++                                    writable-hysteresis;
+                                     type = "passive";
+                             };
+ 
+diff --git a/Documentation/devicetree/bindings/thermal/userspace-therm-alert.yaml b/Documentation/devicetree/bindings/thermal/userspace-therm-alert.yaml
+new file mode 100644
+index 0000000000000000000000000000000000000000..4c7b9d7f013d6f3d8ace956e895e656b0e41b133
+--- /dev/null
++++ b/Documentation/devicetree/bindings/thermal/userspace-therm-alert.yaml
+@@ -0,0 +1,44 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/thermal/userspace-therm-alert.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: NVIDIA userspace thermal alert
++
++maintainers:
++  - Jon Hunter <jonathanh@nvidia.com>
++
++description: |
++  Legacy NVIDIA notification-only cooling device. A positive cooling state
++  latches a sysfs alert, wakes blocking readers and emits a uevent. State zero
++  clears the alert. It does not itself reduce frequency or operate a fan.
++  Xavier NX uses independent CPU/GPU/AUX throttle alerts and a shared
++  hot-surface alert. The compatible string predates vendor prefixes.
++
++properties:
++  compatible:
++    const: userspace-therm-alert
++
++  cdev-type:
++    $ref: /schemas/types.yaml#/definitions/string
++    description: Name exposed as the thermal cooling device type.
++
++  '#cooling-cells':
++    const: 2
++    description: Minimum and maximum cooling states, both in the range 0 to 1.
++
++required:
++  - compatible
++  - cdev-type
++  - '#cooling-cells'
++
++additionalProperties: false
++
++examples:
++  - |
++    cpu-throttle-alert {
++        compatible = "userspace-therm-alert";
++        cdev-type = "cpu-throttle-alert";
++        #cooling-cells = <2>;
++    };

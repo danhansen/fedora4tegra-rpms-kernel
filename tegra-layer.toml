@@ -1,0 +1,17 @@
+# Authoritative local layer over the exact published Fedora SRPM.
+# kernel.spec and other inherited dist-git files are historical reference, not
+# inputs to the SRPM-layer build. Do not require a kernel source Git checkout.
+buildid = ".8.tegra.va39"
+configuration = "kernel-local"
+packaging_patch = "tegra-packaging.patch"
+patch_number_start = 400001
+patches = [
+  "tegra-0001.patch",
+  "tegra-0002.patch",
+  "tegra-0003.patch",
+  "tegra-0004.patch",
+  "tegra-0005.patch",
+  "tegra-0006.patch",
+  "tegra-0007.patch",
+  "tegra-0008.patch",
+]

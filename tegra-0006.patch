@@ -1,0 +1,142 @@
+From 34269bc85b01ad63d76104cefff2053eaa624b26 Mon Sep 17 00:00:00 2001
+From: Xavier audit proposal <review@xavier.invalid>
+Date: Tue, 15 Dec 2026 10:37:07 -0500
+Subject: [PATCH] memory: tegra: retry unapplied aggregate EMC votes
+
+Votes describe requested state. A transient clock error leaves those
+values intact, so a subsequent identical vote must not short-circuit.
+Track unapplied updates under the manager lock, including failures from
+ICC or efficiency changes. Retain the existing debug overrides. A vote
+after updates resume retries deferred work. Avoid reprogramming once a
+request succeeds, even if multiple clients repeat their votes.
+
+diff --git a/drivers/memory/tegra/bwmgr/emc_bwmgr.c b/drivers/memory/tegra/bwmgr/emc_bwmgr.c
+index a447ff28249b40dccfe155a8092319af3e835507..ce422fa52614e9799662f9a2c94d1ed750370518 100644
+--- a/drivers/memory/tegra/bwmgr/emc_bwmgr.c
++++ b/drivers/memory/tegra/bwmgr/emc_bwmgr.c
+@@ -79,6 +79,8 @@ static struct {
+ 	bool status;
+ 	struct bwmgr_ops *ops;
+ 	bool override;
++	/* Requested aggregate has not yet been applied. Protected by lock. */
++	bool update_pending;
+ } bwmgr;
+ 
+ static struct dram_refresh_alrt {
+@@ -256,6 +258,8 @@ static int bwmgr_update_clk(void)
+ 		return -EINVAL;
+ 	}
+ 
++	/* Also covers updates originating outside tegra_bwmgr_set_emc(). */
++	bwmgr.update_pending = true;
+ 	if (bwmgr.override)
+ 		return 0;
+ 
+@@ -326,12 +330,14 @@ static int bwmgr_update_clk(void)
+ 	debug_info.req_freq = bw;
+ 
+ 	ret = clk_set_rate(bwmgr.emc_clk, bw);
+-	if (ret)
+-		pr_err
+-		("bwmgr: clk_set_rate failed for freq %lu Hz with errno %d\n",
+-				bw, ret);
++	if (ret) {
++		pr_err("bwmgr: clk_set_rate failed for freq %lu Hz with errno %d\n",
++		       bw, ret);
++		return ret;
++	}
+ 
+-	return ret;
++	bwmgr.update_pending = false;
++	return 0;
+ }
+ 
+ int tegra194_bwmgr_icc_set(struct icc_node *src, struct icc_node *dst)
+@@ -496,7 +502,6 @@ int tegra_bwmgr_set_emc(struct tegra_bwmgr_client *handle, unsigned long val,
+ 		enum tegra_bwmgr_request_type req)
+ {
+ 	int ret = 0;
+-	bool update_clk = false;
+ 
+ 	IS_BWMGR_SUPPORTED(bwmgr_disable, -ENOTSUPP);
+ 
+@@ -543,7 +548,7 @@ int tegra_bwmgr_set_emc(struct tegra_bwmgr_client *handle, unsigned long val,
+ 	case TEGRA_BWMGR_SET_EMC_FLOOR:
+ 		if (handle->floor != val) {
+ 			handle->floor = val;
+-			update_clk = true;
++			bwmgr.update_pending = true;
+ 		}
+ 		break;
+ 
+@@ -553,7 +558,7 @@ int tegra_bwmgr_set_emc(struct tegra_bwmgr_client *handle, unsigned long val,
+ 
+ 		if (handle->cap != val) {
+ 			handle->cap = val;
+-			update_clk = true;
++			bwmgr.update_pending = true;
+ 		}
+ 		break;
+ 
+@@ -563,21 +568,21 @@ int tegra_bwmgr_set_emc(struct tegra_bwmgr_client *handle, unsigned long val,
+ 
+ 		if (handle->iso_cap != val) {
+ 			handle->iso_cap = val;
+-			update_clk = true;
++			bwmgr.update_pending = true;
+ 		}
+ 		break;
+ 
+ 	case TEGRA_BWMGR_SET_EMC_SHARED_BW:
+ 		if (handle->bw != val) {
+ 			handle->bw = val;
+-			update_clk = true;
++			bwmgr.update_pending = true;
+ 		}
+ 		break;
+ 
+ 	case TEGRA_BWMGR_SET_EMC_SHARED_BW_ISO:
+ 		if (handle->iso_bw != val) {
+ 			handle->iso_bw = val;
+-			update_clk = true;
++			bwmgr.update_pending = true;
+ 		}
+ 		break;
+ 
+@@ -592,7 +597,7 @@ int tegra_bwmgr_set_emc(struct tegra_bwmgr_client *handle, unsigned long val,
+ 		return -EINVAL;
+ 	}
+ 
+-	if (update_clk && !clk_update_disabled)
++	if (bwmgr.update_pending && !READ_ONCE(clk_update_disabled))
+ 		ret = bwmgr_update_clk();
+ 
+ 	if (!bwmgr_unlock()) {
+@@ -848,7 +853,9 @@ static int tegra_bwmgr_update_efficiency(unsigned long cur_state,
+ 	if (bwmgr.ops->update_efficiency)
+ 		bwmgr.ops->update_efficiency(cur_state);
+ 
+-	if (!clk_update_disabled)
++	if (READ_ONCE(clk_update_disabled))
++		bwmgr.update_pending = true;
++	else
+ 		ret = bwmgr_update_clk();
+ 
+ 	if (!bwmgr_unlock()) {
+@@ -930,6 +937,7 @@ int tegra194_bwmgr_init(struct device *dev, struct clk *clk,
+ 		goto destroy_lock;
+ 
+ 	bwmgr.emc_clk = clk;
++	bwmgr.update_pending = false;
+ 	bwmgr.emc_min_rate = min_rate;
+ 	bwmgr.emc_max_rate = max_rate;
+ 	for (i = 0; i < TEGRA_BWMGR_CLIENT_COUNT; i++)
+@@ -1009,7 +1017,7 @@ static int bwmgr_debugfs_emc_rate_set(void *data, u64 val)
+ 
+ 	if (val == 0) {
+ 		bwmgr.override = false;
+-		bwmgr_update_clk();
++		ret = bwmgr_update_clk();
+ 	} else if (bwmgr.emc_clk) {
+ 		bwmgr.override = true;
+ 		ret = clk_set_rate(bwmgr.emc_clk, val);

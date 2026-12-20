@@ -1,0 +1,76 @@
+From edc836030d219ecfc5e4f08ae481d0fa9b64f14b Mon Sep 17 00:00:00 2001
+From: Dan Hansen <1077068+danhansen@users.noreply.github.com>
+Date: Sun, 8 Nov 2026 15:14:45 +0000
+Subject: [PATCH] Expose Tegra194 HIDREV identity through the upstream SoC
+ interface.
+
+Existing Fedora PoC integration; R35.7/upstream source audit
+
+Xavier-Recipe: {"files":["drivers/soc/tegra/fuse/tegra-apbmisc.c"],"layer":"xavier-functionality","migration_component":"kernel","migration_queue_order":0,"origin":"Existing Fedora PoC integration; R35.7/upstream source audit","path":"composition/kernel/0001-tegra194-soc-identification.patch","reason":"Expose Tegra194 HIDREV identity through the upstream SoC interface.","sha256":"bdb0aafc805aab72ed062154083f66c941e8e66da05d05140af9e7218c2f5851","tests":["tests/test-soc-id.py"]}
+
+diff --git a/drivers/soc/tegra/fuse/tegra-apbmisc.c b/drivers/soc/tegra/fuse/tegra-apbmisc.c
+index f86c88fab168623a3adb785c0ecb6f808c37bb9f..a4e6f8df4d74f539b80605a20ac77958833d617f 100644
+--- a/drivers/soc/tegra/fuse/tegra-apbmisc.c
++++ b/drivers/soc/tegra/fuse/tegra-apbmisc.c
+@@ -37,6 +37,10 @@ static bool long_ram_code;
+ static u32 strapping;
+ static u32 chipid;
+ 
++#if IS_ENABLED(CONFIG_HAVE_ARM_SMCCC_DISCOVERY)
++static bool legacy_soc_id __ro_after_init;
++#endif
++
+ u32 tegra_read_chipid(void)
+ {
+ 	WARN(!apbmisc_base, "Tegra APB MISC not yet available\n");
+@@ -52,7 +56,7 @@ u8 tegra_get_chip_id(void)
+ #if IS_ENABLED(CONFIG_HAVE_ARM_SMCCC_DISCOVERY)
+ 	s32 soc_id = arm_smccc_get_soc_id_version();
+ 
+-	if (soc_id >= 0)
++	if (soc_id >= 0 && !legacy_soc_id)
+ 		return TEGRA_SMCCC_CHIP_ID(soc_id);
+ #endif
+ 	return (tegra_read_chipid() >> 8) & 0xff;
+@@ -63,7 +67,7 @@ u8 tegra_get_major_rev(void)
+ #if IS_ENABLED(CONFIG_HAVE_ARM_SMCCC_DISCOVERY)
+ 	s32 soc_id = arm_smccc_get_soc_id_version();
+ 
+-	if (soc_id >= 0)
++	if (soc_id >= 0 && !legacy_soc_id)
+ 		return TEGRA_SMCCC_MAJOR_REV(soc_id);
+ #endif
+ 	return (tegra_read_chipid() >> 4) & 0xf;
+@@ -74,7 +78,7 @@ u8 tegra_get_minor_rev(void)
+ #if IS_ENABLED(CONFIG_HAVE_ARM_SMCCC_DISCOVERY)
+ 	s32 revision = arm_smccc_get_soc_id_revision();
+ 
+-	if (revision >= 0)
++	if (revision >= 0 && !legacy_soc_id)
+ 		return TEGRA_SMCCC_MINOR_REV(revision);
+ #endif
+ 	return (tegra_read_chipid() >> 16) & 0xf;
+@@ -86,7 +90,7 @@ u8 tegra_get_platform(void)
+ #if IS_ENABLED(CONFIG_HAVE_ARM_SMCCC_DISCOVERY)
+ 	s32 revision = arm_smccc_get_soc_id_revision();
+ 
+-	if (revision >= 0)
++	if (revision >= 0 && !legacy_soc_id)
+ 		return TEGRA_SMCCC_PLATFORM(revision);
+ #endif
+ 	return (tegra_read_chipid() >> 20) & 0xf;
+@@ -226,6 +230,14 @@ void __init tegra_init_apbmisc(void)
+ 	struct resource apbmisc, straps;
+ 	struct device_node *np;
+ 
++#if IS_ENABLED(CONFIG_HAVE_ARM_SMCCC_DISCOVERY)
++	/*
++	 * Tegra194 firmware's ARCH_SOC_ID uses a legacy chip/revision layout.
++	 * Keep all getters on HIDREV rather than mixing the two encodings.
++	 */
++	legacy_soc_id = of_machine_is_compatible("nvidia,tegra194");
++#endif
++
+ 	np = of_find_matching_node(NULL, apbmisc_match);
+ 	if (!np) {
+ 		/*

@@ -1,0 +1,125 @@
+From cb5b3eac306ca9da499899943f346bc631a2b8ee Mon Sep 17 00:00:00 2001
+From: Akhil R <akhilrajeev@nvidia.com>
+Date: Mon, 11 May 2026 15:49:06 +0000
+Subject: [PATCH] dmaengine: tegra: Release the request ID on preparation
+ failure
+
+Validate the parameters before reserving a slave request ID. Release
+the reservation if descriptor allocation or segment validation fails.
+Otherwise a later transfer in the same direction can be rejected as
+busy even though the first transfer was never queued.
+
+Adapted from NVIDIA linux-noble, Jetson Linux R39.2.2.
+Retain Fedora's kzalloc_flex() and current address programming.
+The original sign-off applies to the donor change.
+
+Origin: https://gitlab.com/nvidia/nv-tegra/3rdparty/canonical/linux-noble/-/commit/aeeb924ac06266f690f9fe81f65e02c8bd2b5401
+Signed-off-by: Akhil R <akhilrajeev@nvidia.com>
+
+diff --git a/drivers/dma/tegra186-gpc-dma.c b/drivers/dma/tegra186-gpc-dma.c
+index 64cedef1050ae54a27ca40c61cc0b81cc49f2d19..c041e986fdec22cd1fbe429cb550e011d871336e 100644
+--- a/drivers/dma/tegra186-gpc-dma.c
++++ b/drivers/dma/tegra186-gpc-dma.c
+@@ -2,7 +2,7 @@
+ /*
+  * DMA driver for NVIDIA Tegra GPC DMA controller.
+  *
+- * Copyright (c) 2014-2022, NVIDIA CORPORATION.  All rights reserved.
++ * Copyright (c) 2014-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+  */
+ 
+ #include <linux/bitfield.h>
+@@ -1040,15 +1040,15 @@ tegra_dma_prep_slave_sg(struct dma_chan *dc, struct scatterlist *sgl,
+ 		return NULL;
+ 	}
+ 
+-	ret = tegra_dma_sid_reserve(tdc, direction);
+-	if (ret)
+-		return NULL;
+-
+ 	ret = get_transfer_param(tdc, direction, &apb_ptr, &mmio_seq, &csr,
+ 				 &burst_size, &slave_bw);
+ 	if (ret < 0)
+ 		return NULL;
+ 
++	ret = tegra_dma_sid_reserve(tdc, direction);
++	if (ret)
++		return NULL;
++
+ 	/* Enable once or continuous mode */
+ 	csr |= TEGRA_GPCDMA_CSR_ONCE;
+ 	/* Program the slave id in requestor select */
+@@ -1085,7 +1085,7 @@ tegra_dma_prep_slave_sg(struct dma_chan *dc, struct scatterlist *sgl,
+ 
+ 	dma_desc = kzalloc_flex(*dma_desc, sg_req, sg_len, GFP_NOWAIT);
+ 	if (!dma_desc)
+-		return NULL;
++		goto err_free_sid;
+ 
+ 	dma_desc->sg_count = sg_len;
+ 	sg_req = dma_desc->sg_req;
+@@ -1101,8 +1101,7 @@ tegra_dma_prep_slave_sg(struct dma_chan *dc, struct scatterlist *sgl,
+ 		if ((len & 3) || (mem & 3) || len > max_dma_count) {
+ 			dev_err(tdc2dev(tdc),
+ 				"DMA length/memory address is not supported\n");
+-			kfree(dma_desc);
+-			return NULL;
++			goto err_free_desc;
+ 		}
+ 
+ 		mmio_seq |= get_burst_size(tdc, burst_size, slave_bw, len);
+@@ -1129,6 +1128,12 @@ tegra_dma_prep_slave_sg(struct dma_chan *dc, struct scatterlist *sgl,
+ 
+ 	dma_desc->cyclic = false;
+ 	return vchan_tx_prep(&tdc->vc, &dma_desc->vd, flags);
++
++err_free_desc:
++	kfree(dma_desc);
++err_free_sid:
++	tegra_dma_sid_free(tdc);
++	return NULL;
+ }
+ 
+ static struct dma_async_tx_descriptor *
+@@ -1156,10 +1161,6 @@ tegra_dma_prep_dma_cyclic(struct dma_chan *dc, dma_addr_t buf_addr, size_t buf_l
+ 		return NULL;
+ 	}
+ 
+-	ret = tegra_dma_sid_reserve(tdc, direction);
+-	if (ret)
+-		return NULL;
+-
+ 	/*
+ 	 * We only support cycle transfer when buf_len is multiple of
+ 	 * period_len.
+@@ -1181,6 +1182,10 @@ tegra_dma_prep_dma_cyclic(struct dma_chan *dc, dma_addr_t buf_addr, size_t buf_l
+ 	if (ret < 0)
+ 		return NULL;
+ 
++	ret = tegra_dma_sid_reserve(tdc, direction);
++	if (ret)
++		return NULL;
++
+ 	/* Enable once or continuous mode */
+ 	csr &= ~TEGRA_GPCDMA_CSR_ONCE;
+ 	/* Program the slave id in requestor select */
+@@ -1217,7 +1222,7 @@ tegra_dma_prep_dma_cyclic(struct dma_chan *dc, dma_addr_t buf_addr, size_t buf_l
+ 	period_count = buf_len / period_len;
+ 	dma_desc = kzalloc_flex(*dma_desc, sg_req, period_count, GFP_NOWAIT);
+ 	if (!dma_desc)
+-		return NULL;
++		goto err_free_sid;
+ 
+ 	dma_desc->bytes_req = buf_len;
+ 	dma_desc->sg_count = period_count;
+@@ -1249,6 +1254,10 @@ tegra_dma_prep_dma_cyclic(struct dma_chan *dc, dma_addr_t buf_addr, size_t buf_l
+ 	dma_desc->cyclic = true;
+ 
+ 	return vchan_tx_prep(&tdc->vc, &dma_desc->vd, flags);
++
++err_free_sid:
++	tegra_dma_sid_free(tdc);
++	return NULL;
+ }
+ 
+ static int tegra_dma_alloc_chan_resources(struct dma_chan *dc)

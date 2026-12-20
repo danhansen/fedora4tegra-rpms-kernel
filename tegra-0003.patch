@@ -1,0 +1,70 @@
+From 89e11cc7df165e24cc7587f2a17b767f4c9d911a Mon Sep 17 00:00:00 2001
+From: Dan Hansen <1077068+danhansen@users.noreply.github.com>
+Date: Sun, 8 Nov 2026 15:14:45 +0000
+Subject: [PATCH] Opt-in downstream hysteresis and non-polling fan governor
+ handoff without disabling thermal protection.
+
+Existing Fedora PoC integration; R35.7/upstream source audit
+
+Xavier-Recipe: {"files":["drivers/thermal/gov_step_wise.c","drivers/thermal/thermal_of.c","drivers/thermal/thermal_sysfs.c"],"layer":"xavier-functionality","migration_component":"kernel","migration_queue_order":2,"origin":"Existing Fedora PoC integration; R35.7/upstream source audit","path":"composition/kernel/0003-thermal-policy-interfaces.patch","reason":"Opt-in downstream hysteresis and non-polling fan governor handoff without disabling thermal protection.","sha256":"85e472c881d35ab250af93aba2faff65673c551be76047a199785c8317a33b40","tests":["test-platform-fan-qemu.sh","test-platform-thermal-qemu.sh"]}
+
+diff --git a/drivers/thermal/gov_step_wise.c b/drivers/thermal/gov_step_wise.c
+index 4fa4377f0d4286ccb8157700a21b6edb8956ae5d..9338799f6a0df3de1e576bdf4104b616f4ba310e 100644
+--- a/drivers/thermal/gov_step_wise.c
++++ b/drivers/thermal/gov_step_wise.c
+@@ -143,8 +143,25 @@ static void step_wise_manage(struct thermal_zone_device *tz)
+ 	}
+ }
+ 
++static int step_wise_bind(struct thermal_zone_device *tz)
++{
++	const struct thermal_trip_desc *td;
++	struct thermal_instance *instance;
++
++	/*
++	 * A different governor or direct userspace control may have changed
++	 * cooling state while we were detached. Recompute even if the target
++	 * equals our old target; otherwise cdev->updated can leave stale PWM.
++	 */
++	for_each_trip_desc(tz, td)
++		list_for_each_entry(instance, &td->thermal_instances, trip_node)
++			instance->initialized = false;
++	return 0;
++}
++
+ static struct thermal_governor thermal_gov_step_wise = {
+ 	.name	= "step_wise",
++	.bind_to_tz = step_wise_bind,
+ 	.manage	= step_wise_manage,
+ };
+ THERMAL_GOVERNOR_DECLARE(thermal_gov_step_wise);
+diff --git a/drivers/thermal/thermal_of.c b/drivers/thermal/thermal_of.c
+index 0217a49b08ae33b4e9c78edc1e3bf98454ea98fb..03fff135de59da0956cdef3d1353a5164055a86d 100644
+--- a/drivers/thermal/thermal_of.c
++++ b/drivers/thermal/thermal_of.c
+@@ -87,6 +87,8 @@ static int thermal_of_populate_trip(struct device_node *np,
+ 	}
+ 
+ 	trip->flags = THERMAL_TRIP_FLAG_RW_TEMP;
++	if (of_property_read_bool(np, "writable-hysteresis"))
++		trip->flags |= THERMAL_TRIP_FLAG_RW_HYST;
+ 
+ 	trip->priv = np;
+ 
+diff --git a/drivers/thermal/thermal_sysfs.c b/drivers/thermal/thermal_sysfs.c
+index 96fe5d591a0a494a4973e8240c10234a9d201873..01a8337a3dec4388bd530f9f7f31bcd817482785 100644
+--- a/drivers/thermal/thermal_sysfs.c
++++ b/drivers/thermal/thermal_sysfs.c
+@@ -201,8 +201,11 @@ policy_store(struct device *dev, struct device_attribute *attr,
+ 	strscpy(name, buf);
+ 
+ 	ret = thermal_zone_device_set_policy(tz, name);
+-	if (!ret)
++	if (!ret) {
++		/* Apply the new governor even on an otherwise non-polling zone. */
++		thermal_zone_device_update(tz, THERMAL_EVENT_UNSPECIFIED);
+ 		ret = count;
++	}
+ 
+ 	return ret;
+ }

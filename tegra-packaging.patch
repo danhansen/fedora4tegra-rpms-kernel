@@ -1,0 +1,80 @@
+diff --git a/kernel.spec b/kernel.spec
+--- a/kernel.spec
++++ b/kernel.spec
+@@ -125,6 +125,13 @@ Summary: The Linux kernel
+ # Sign modules on all arches
+ %global signmodules 1
+ 
++# This proof-of-concept targets firmware with Secure Boot disabled. Keep
++# Fedora's signing flow available; explicitly opt out only for this local build.
++%if 0%{?tegra_unsigned}
++%global signkernel 0
++%global signmodules 0
++%endif
++
+ # Add additional rhel certificates to system trusted keys.
+ %global rhelkeys 1
+ 
+@@ -879,8 +886,11 @@ BuildConflicts: dwarves < 1.13
+ BuildRequires: kabi-dw
+ %endif
+ 
+-%if %{signkernel}%{signmodules}
++# CONFIG_MODULE_SIG still needs a generated internal certificate when local
++# unsigned builds skip distribution signing. openssl-devel supplies libcrypto,
++# not the command used by certs/Makefile.
+ BuildRequires: openssl
++%if %{signkernel}%{signmodules}
+ %if %{signkernel}
+ # ELN uses Fedora signing process, so exclude
+ %if 0%{?rhel}%{?centos} && !0%{?eln}
+@@ -1594,6 +1604,10 @@ Requires: bison\
+ Requires: flex\
+ Requires: make\
+ Requires: gcc\
++%if %{with_cross}\
++# prepare_after_cross invokes scripts/bpf_doc.py while rebuilding libbpf.\
++Requires(post): python3\
++%endif\
+ %description %{?1:%{1}-}devel\
+ This package provides kernel headers and makefiles sufficient to build modules\
+ against the %{?1:%{1} }kernel package.\
+@@ -2730,6 +2744,8 @@ BuildKernel() {
+     cp -a --parents tools/include/linux/compiler* $RPM_BUILD_ROOT/lib/modules/$KernelVer/build
+     cp -a --parents tools/include/linux/types.h $RPM_BUILD_ROOT/lib/modules/$KernelVer/build
+     cp -a --parents tools/build/Build.include $RPM_BUILD_ROOT/lib/modules/$KernelVer/build
++    # tools/build/Makefile.build needs the fixdep object list on this baseline.
++    cp --parents tools/build/Build $RPM_BUILD_ROOT/lib/modules/$KernelVer/build
+     cp --parents tools/build/fixdep.c $RPM_BUILD_ROOT/lib/modules/$KernelVer/build
+     cp --parents tools/objtool/sync-check.sh $RPM_BUILD_ROOT/lib/modules/$KernelVer/build
+     cp -a --parents tools/bpf/resolve_btfids $RPM_BUILD_ROOT/lib/modules/$KernelVer/build
+@@ -4335,4 +4351,10 @@ fi\
+ %if %{with_stock_base}
++%if %{with_efiuki} || %{with_dtbloader}
+ %kernel_variant_preun -e
++%else
++# With no separate UKI package, kernel-core owns locally generated UKIs
++# as well as type-1 entries. Let kernel-install clean up both layouts.
++%kernel_variant_preun
++%endif
+ %kernel_variant_post
+ %endif
+diff --git a/kernel.spec b/kernel.spec
+index 489478f754f78a774a91bcd50418b1ea101f9856..aace7810226ddb0acebc8328be360104fb93fc25 100644
+--- a/kernel.spec
++++ b/kernel.spec
+@@ -1763,4 +1763,14 @@ The meta-package for the %{1} kernel\
+ Summary: %{variant_summary}\
+ Provides: %{name}-%{?1:%{1}-}core-uname-r = %{KVERREL}%{uname_suffix %{?1}}\
++%if "%{?1}" == ""\
++# Keep the base kernel independently buildable, but when the Xavier\
++# board package is present, a core-only update must bring the DT and\
++# media firmware as well as the modules for this exact ABI.\
++Requires: (tegra-board >= 0.1-17 if tegra-board)\
++Requires: (linux-firmware if tegra-board)\
++Requires: (kernel-modules-extra-uname-r = %{KVERREL} if tegra-board)\
++Requires: (kmod-tegra-%{KVERREL} if tegra-board)\
++Requires: (kmod-tegra-actmon-%{KVERREL} if tegra-board)\
++%endif\
+ Provides: installonlypkg(kernel)\
+ %{expand:%%kernel_reqprovconf %{?1:%{1}} %{-o:%{-o}}}\
