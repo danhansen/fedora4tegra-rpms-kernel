@@ -1,9 +1,14 @@
-# Xavier headless compute configuration, on Fedora's 4 KiB aarch64 baseline.
+# Xavier headless compute configuration, Fedora aarch64 with 64 KiB pages.
 # Release naming is owned by Fedora's kernel spec, not CONFIG_LOCALVERSION.
 CONFIG_LOCALVERSION=""
-# Xavier Carmel VA39 candidate: three levels with 4 KiB pages.
-# CONFIG_ARM64_VA_BITS_48 is not set
-CONFIG_ARM64_VA_BITS_39=y
+# Carmel uses three translation levels with 64 KiB pages and VA48.
+# CONFIG_ARM64_4K_PAGES is not set
+# CONFIG_ARM64_16K_PAGES is not set
+CONFIG_ARM64_64K_PAGES=y
+# CONFIG_ARM64_VA_BITS_39 is not set
+# CONFIG_ARM64_VA_BITS_42 is not set
+CONFIG_ARM64_VA_BITS_48=y
+# CONFIG_ARM64_VA_BITS_52 is not set
 # CONFIG_LOCALVERSION_AUTO is not set
 CONFIG_CMA_SIZE_MBYTES=256
 CONFIG_DEVFREQ_GOV_USERSPACE=y

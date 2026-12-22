@@ -29,3 +29,12 @@ The OOT headless DRM render/syncpoint interface remains separately packaged.
 The image must use this exact kernel release and matching module packages.
 Source/devel packages are required for akmod builds; cross-built host tools
 must not be advertised as usable native aarch64 kernel-devel tools.
+
+## 64 KiB release ABI
+
+The 7.3.8 layer selects 64 KiB base pages, 48-bit virtual addresses and
+three translation levels. Build 9 sorts above both earlier build 8 variants.
+Rebuild both external module families for the new kernel ABI. Preserve
+a separate bootable 4 KiB kernel and its modules for legacy peer memory.
+Check the generated configuration for CONFIG_ARM64_64K_PAGES=y,
+CONFIG_ARM64_VA_BITS=48 and CONFIG_PGTABLE_LEVELS=3 before packaging.
